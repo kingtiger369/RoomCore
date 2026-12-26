@@ -130,22 +130,38 @@ roomcore/
 
 ## Quick start
 
-```powershell
-# Run the test suite
-python -m unittest discover -s tests -v
+The repository is a private GitHub repository. Use an account with access to `kingtiger369/RoomCore`; Git prompts for GitHub authentication on a new computer if no saved credential is available.
 
-# Inspect the CLI and current status
+### 1. Clone the repository
+
+```powershell
+git clone https://github.com/kingtiger369/RoomCore.git
+cd RoomCore
+```
+
+### 2. Verify Python and run the tests
+
+```powershell
+python --version
+python -m unittest discover -s tests -v
 python -m roomcore --help
 python -m roomcore status
+```
 
-# Try planning with a local configuration
+If `python` is not on `PATH` but the Windows Python launcher is installed, use `py -3.8` in place of `python` (or the Python 3.8+ interpreter you intend to use). No Python packages need to be installed.
+
+### 3. Try planning with a local configuration
+
+```powershell
 Copy-Item config.example.json config.local.json
-# Edit config.local.json and place your own audio files at the configured paths.
+# Place your own files at audio/sleep.mp3 and audio/wake.mp3, or edit the track paths in config.local.json.
 python -m roomcore plan sleep
 python -m roomcore plan wake
 ```
 
 On a POSIX shell, use `cp config.example.json config.local.json` instead of `Copy-Item`.
+
+`status` works without a configuration file and shows the defaults. `plan` requires a configured track file that exists at the resolved path.
 
 ### CLI reference
 
