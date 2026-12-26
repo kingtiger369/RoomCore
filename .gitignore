@@ -1,0 +1,51 @@
+# Local configuration and secrets (never commit private settings or credentials)
+/config.local.json
+/.env
+/.env.*
+*.pem
+*.key
+/secrets/
+
+# Personal audio and media files
+# Root-only directory so the roomcore/audio Python package stays tracked.
+/audio/
+*.mp3
+*.wav
+*.flac
+*.m4a
+*.ogg
+*.aac
+*.wma
+
+# Runtime state and logs
+# Root-only so the roomcore/state Python package stays tracked.
+/state/
+/state.json
+*.log
+
+# Python bytecode and caches
+__pycache__/
+*.py[cod]
+*$py.class
+/.pytest_cache/
+/.mypy_cache/
+/.ruff_cache/
+/.coverage
+/.coverage.*
+/htmlcov/
+
+# Packaging and virtual environments
+/.venv/
+/venv/
+/env/
+/.eggs/
+/*.egg-info/
+/build/
+/dist/
+
+# Editors and operating-system files
+/.vscode/
+/.idea/
+*.swp
+.DS_Store
+Thumbs.db

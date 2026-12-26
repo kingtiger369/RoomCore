@@ -1,0 +1,123 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from roomcore.config.manager import (
+    DEFAULT_SLEEP_VOLUME,
+    DEFAULT_WAKE_VOLUME,
+    default_config,
+    load_config,
+    parse_config,
+)
+from roomcore.errors import ConfigurationError
+
+
+class ConfigurationTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self._temp_dir.cleanup)
+        self.root = Path(self._temp_dir.name)
+
+    def _write_config(self, content: str) -> Path:
+        path = self.root / "config.local.json"
+        path.write_text(content, encoding="utf-8")
+        return path
+
+    def test_missing_file_returns_defaults(self) -> None:
+        config = load_config(self.root / "missing.json")
+
+        self.assertEqual(config, default_config())
+        self.assertIsNone(config.sleep.track)
+        self.assertIsNone(config.wake.track)
+        self.assertEqual(config.sleep.volume, DEFAULT_SLEEP_VOLUME)
+        self.assertEqual(config.wake.volume, DEFAULT_WAKE_VOLUME)
+
+    def test_loads_modes_and_resolves_relative_tracks_from_config_directory(self) -> None:
+        config_path = self._write_config(
+            json.dumps(
+                {
+                    "sleep": {"track": "audio/sleep.mp3", "volume": 45},
+                    "wake": {"track": "audio/wake.mp3", "volume": 25},
+                }
+            )
+        )
+
+        config = load_config(config_path)
+
+        self.assertEqual(
+            config.sleep.track, (self.root / "audio" / "sleep.mp3").resolve()
+        )
+        self.assertEqual(config.sleep.volume, 45)
+        self.assertEqual(
+            config.wake.track, (self.root / "audio" / "wake.mp3").resolve()
+        )
+        self.assertEqual(config.wake.volume, 25)
+
+    def test_absolute_track_path_is_preserved(self) -> None:
+        track = self.root / "elsewhere" / "wake.mp3"
+
+        config = parse_config({"wake": {"track": str(track)}}, self.root)
+
+        self.assertEqual(config.wake.track, track.resolve())
+
+    def test_blank_or_null_track_means_not_configured(self) -> None:
+        for value in (None, "", "   "):
+            with self.subTest(value=value):
+                config = parse_config({"sleep": {"track": value}}, self.root)
+                self.assertIsNone(config.sleep.track)
+
+    def test_missing_fields_keep_defaults(self) -> None:
+        config = parse_config({"wake": {"volume": 10}}, self.root)
+
+        self.assertEqual(config.wake.volume, 10)
+        self.assertIsNone(config.wake.track)
+        self.assertEqual(config.sleep, default_config().sleep)
+
+    def test_invalid_volumes_are_rejected(self) -> None:
+        for value in (-1, 101, "30", 30.5, True, None):
+            with self.subTest(value=value):
+                with self.assertRaises(ConfigurationError):
+                    parse_config({"sleep": {"volume": value}}, self.root)
+
+    def test_unknown_and_mistyped_fields_are_rejected(self) -> None:
+        invalid_documents = [
+            [],
+            "sleep",
+            None,
+            {"unknown": {}},
+            {"sleep": []},
+            {"sleep": None},
+            {"sleep": {"speed": 1}},
+            {"wake": {"track": 5}},
+            {"wake": {"volume": [25]}},
+        ]
+        for data in invalid_documents:
+            with self.subTest(data=data):
+                with self.assertRaises(ConfigurationError):
+                    parse_config(data, self.root)
+
+    def test_utf8_bom_from_windows_editor_is_accepted(self) -> None:
+        path = self.root / "bom-config.json"
+        path.write_text(
+            json.dumps({"sleep": {"volume": 25}}),
+            encoding="utf-8-sig",
+        )
+
+        config = load_config(path)
+
+        self.assertEqual(config.sleep.volume, 25)
+
+    def test_malformed_json_raises_configuration_error(self) -> None:
+        path = self._write_config("{not valid json")
+
+        with self.assertRaises(ConfigurationError):
+            load_config(path)
+
+    def test_directory_path_raises_configuration_error(self) -> None:
+        with self.assertRaises(ConfigurationError):
+            load_config(self.root)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,10 @@
+{
+  "sleep": {
+    "track": "audio/sleep.mp3",
+    "volume": 30
+  },
+  "wake": {
+    "track": "audio/wake.mp3",
+    "volume": 25
+  }
+}
