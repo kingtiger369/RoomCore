@@ -276,6 +276,28 @@ class CliTests(unittest.TestCase):
         self.assertIn("Connection: unavailable", out)
         self.assertIn("COM4", out)
 
+    def test_device_test_ignores_boot_noise_and_malformed_lines(self) -> None:
+        self._write_config({"serial": {"enabled": True, "port": "COM4"}})
+        serial_obj = FakeSerial(
+            [
+                b"ets Jun  8 2016 00:22:57\r\n",
+                b"rst:0x1 (POWERON_RESET),boot:0x13\r\n",
+                b"not-json\n",
+                b'{"type":"pong","id":99,"device":"ESP32"}\n',
+                pong_line(1),
+            ]
+        )
+        app = self._make_app(
+            FakeCliAudio(), serial_factory=FakeFactory([serial_obj])
+        )
+
+        code, out, err = self._run_with_app(app, "device", "test")
+
+        self.assertEqual(code, 0)
+        self.assertEqual(err, "")
+        self.assertIn("Pong OK: device=ESP32, id=1, type=pong", out)
+        self.assertTrue(serial_obj.closed)
+
     def test_device_test_reports_timeout_and_malformed_response(self) -> None:
         self._write_config(
             {"serial": {"enabled": True, "port": "COM4", "timeout": 0.05}}
@@ -291,18 +313,22 @@ class CliTests(unittest.TestCase):
         self.assertIn("Timed out", err)
         self.assertTrue(timeout_serial.closed)
 
-        malformed_serial = FakeSerial([b"not-json\n"])
+        malformed_serial = FakeSerial(
+            [b"booting...\n", b"not-json\n"]
+        )
         app = self._make_app(
             FakeCliAudio(), serial_factory=FakeFactory([malformed_serial])
         )
         code, out, err = self._run_with_app(app, "device", "test")
         self.assertEqual(code, 1)
         self.assertEqual(out, "")
-        self.assertIn("Malformed JSON", err)
+        self.assertIn("Timed out", err)
         self.assertTrue(malformed_serial.closed)
 
-    def test_device_test_reports_wrong_request_id_cleanly(self) -> None:
-        self._write_config({"serial": {"enabled": True, "port": "COM4"}})
+    def test_device_test_times_out_when_only_wrong_request_id_arrives(self) -> None:
+        self._write_config(
+            {"serial": {"enabled": True, "port": "COM4", "timeout": 0.05}}
+        )
         serial_obj = FakeSerial([pong_line(99)])
         app = self._make_app(
             FakeCliAudio(), serial_factory=FakeFactory([serial_obj])
@@ -312,7 +338,7 @@ class CliTests(unittest.TestCase):
 
         self.assertEqual(code, 1)
         self.assertEqual(out, "")
-        self.assertIn("did not match request id", err)
+        self.assertIn("Timed out", err)
         self.assertTrue(serial_obj.closed)
 
     def test_status_reports_schedule_times_and_music_dirs(self) -> None:

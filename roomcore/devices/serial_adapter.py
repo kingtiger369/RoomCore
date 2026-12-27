@@ -153,24 +153,32 @@ class SerialDevice:
                 pass
 
     def ping(self, request_id: int = 1, timeout: Optional[float] = None) -> Dict[str, Any]:
-        """Send a ping and validate the ESP32 pong response."""
+        """Send a ping and wait for a matching ESP32 pong response."""
         request = build_ping_request(request_id)
-        response = self.request(request, timeout=timeout)
-        try:
-            return validate_pong(response, request_id)
-        except DeviceError:
-            self.close()
-            raise
+        return self._exchange(
+            request,
+            timeout=timeout,
+            validator=lambda response: validate_pong(response, request_id),
+        )
 
     def request(
         self, message: Mapping[str, Any], timeout: Optional[float] = None
     ) -> Dict[str, Any]:
-        """Send one JSON message and return one decoded response line.
+        """Send one JSON message and return its matching decoded response.
 
-        If the request includes an ``id``, the response must carry the same id.
-        Timeouts, disconnects, and protocol errors close the port so a later
-        call can reconnect cleanly from a fresh input buffer.
+        If the request includes an ``id``, non-JSON lines and responses with a
+        different id are ignored until a matching response arrives or timeout.
+        Timeouts and disconnects close the port so a later call can reconnect
+        cleanly from a fresh input buffer.
         """
+        return self._exchange(message, timeout=timeout)
+
+    def _exchange(
+        self,
+        message: Mapping[str, Any],
+        timeout: Optional[float] = None,
+        validator: Optional[Callable[[Mapping[str, Any]], Dict[str, Any]]] = None,
+    ) -> Dict[str, Any]:
         payload = encode_message(message)
         request_id = message.get("id") if isinstance(message, MappingABC) else None
         self.connect()
@@ -194,7 +202,12 @@ class SerialDevice:
             flush = getattr(serial_obj, "flush", None)
             if callable(flush):
                 flush()
-            response = self._read_response(deadline, float(wait_seconds))
+            return self._read_response(
+                deadline,
+                float(wait_seconds),
+                request_id=request_id,
+                validator=validator,
+            )
         except DeviceError:
             self.close()
             raise
@@ -206,14 +219,6 @@ class SerialDevice:
                 )
             ) from None
 
-        if request_id is not None:
-            try:
-                validate_response_id(response, request_id)
-            except DeviceError:
-                self.close()
-                raise
-        return response
-
     def _reset_input_buffer(self) -> None:
         serial_obj = self._serial
         if serial_obj is None:
@@ -223,7 +228,11 @@ class SerialDevice:
             reset()
 
     def _read_response(
-        self, deadline: float, wait_seconds: float
+        self,
+        deadline: float,
+        wait_seconds: float,
+        request_id: Optional[int] = None,
+        validator: Optional[Callable[[Mapping[str, Any]], Dict[str, Any]]] = None,
     ) -> Dict[str, Any]:
         serial_obj = self._serial
         if serial_obj is None:
@@ -236,6 +245,21 @@ class SerialDevice:
                     )
                 )
             raw = serial_obj.readline()
-            if raw:
-                return decode_message(raw)
-            time.sleep(_READ_POLL_SECONDS)
+            if not raw:
+                time.sleep(_READ_POLL_SECONDS)
+                continue
+            try:
+                response = decode_message(raw)
+            except DeviceProtocolError:
+                continue
+            if validator is not None:
+                try:
+                    return validator(response)
+                except DeviceProtocolError:
+                    continue
+            if request_id is not None:
+                try:
+                    validate_response_id(response, request_id)
+                except DeviceProtocolError:
+                    continue
+            return response

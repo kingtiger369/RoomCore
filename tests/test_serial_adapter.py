@@ -163,35 +163,80 @@ class SerialAdapterTests(unittest.TestCase):
 
         self.assertEqual(response["id"], 9)
 
-    def test_request_id_mismatch_raises_protocol_error_and_closes_port(self) -> None:
-        first = FakeSerial([pong_line(2)])
-        second = FakeSerial([pong_line(1)])
-        factory = FakeFactory([first, second])
+    def test_ignores_non_pong_and_wrong_id_json_until_matching_pong(self) -> None:
+        serial_obj = FakeSerial(
+            [
+                b'{"type":"log","id":1}\n',
+                pong_line(2),
+                pong_line(1),
+            ]
+        )
+        factory = FakeFactory([serial_obj])
         device = SerialDevice(
             SerialConfig(enabled=True, port="COM3"), serial_factory=factory
         )
-
-        with self.assertRaises(DeviceProtocolError):
-            device.ping(1)
-        self.assertTrue(first.closed)
-        self.assertFalse(device.is_connected)
 
         self.assertEqual(device.ping(1)["id"], 1)
-        self.assertEqual(len(factory.calls), 2)
-        self.assertEqual(second.written[0], b'{"type":"ping","id":1}\n')
+        self.assertEqual(len(factory.calls), 1)
+        self.assertEqual(serial_obj.written, [b'{"type":"ping","id":1}\n'])
+        self.assertTrue(device.is_connected)
 
-    def test_malformed_response_raises_protocol_error_and_can_reconnect(self) -> None:
-        first = FakeSerial([b"not-json\n"])
-        second = FakeSerial([pong_line(1)])
-        factory = FakeFactory([first, second])
+    def test_malformed_response_lines_are_ignored_until_valid_pong(self) -> None:
+        serial_obj = FakeSerial(
+            [
+                b"not-json\n",
+                b'{"broken":\n',
+                pong_line(1),
+            ]
+        )
+        factory = FakeFactory([serial_obj])
         device = SerialDevice(
             SerialConfig(enabled=True, port="COM3"), serial_factory=factory
         )
 
-        with self.assertRaises(DeviceProtocolError):
-            device.ping(1)
-        self.assertTrue(first.closed)
         self.assertEqual(device.ping(1)["device"], "ESP32")
+        self.assertEqual(len(factory.calls), 1)
+        self.assertTrue(device.is_connected)
+
+    def test_boot_noise_before_pong_is_ignored(self) -> None:
+        serial_obj = FakeSerial(
+            [
+                b"ets Jun  8 2016 00:22:57\r\n",
+                b"rst:0x1 (POWERON_RESET),boot:0x13 (SPI_FAST_FLASH_BOOT)\r\n",
+                b"MicroPython v1.23 on 2024-01-01; ESP32 module\r\n",
+                pong_line(1),
+            ]
+        )
+        device = SerialDevice(
+            SerialConfig(enabled=True, port="COM3", baud_rate=115200),
+            serial_factory=FakeFactory([serial_obj]),
+        )
+
+        response = device.ping(1)
+
+        self.assertEqual(response, {"type": "pong", "id": 1, "device": "ESP32"})
+        self.assertEqual(serial_obj.written, [b'{"type":"ping","id":1}\n'])
+
+    def test_only_boot_noise_and_malformed_lines_time_out(self) -> None:
+        first = FakeSerial(
+            [b"booting...\n", b"not-json\n", b'{"still":\n']
+        )
+        second = FakeSerial([pong_line(1)])
+        factory = FakeFactory([first, second])
+        device = SerialDevice(
+            SerialConfig(enabled=True, port="COM3", timeout=0.05),
+            serial_factory=factory,
+        )
+
+        started = time.monotonic()
+        with self.assertRaises(DeviceTimeoutError):
+            device.ping(1)
+        elapsed = time.monotonic() - started
+
+        self.assertLess(elapsed, 1.0)
+        self.assertTrue(first.closed)
+        self.assertFalse(device.is_connected)
+        self.assertEqual(device.ping(1)["id"], 1)
         self.assertEqual(len(factory.calls), 2)
 
     def test_timeout_raises_timeout_error_closes_port_and_allows_reconnect(self) -> None:
