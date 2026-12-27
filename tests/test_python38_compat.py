@@ -9,6 +9,7 @@ class Python38CompatibilityTests(unittest.TestCase):
     def test_all_sources_parse_with_python_38_grammar(self) -> None:
         source_files = sorted((PROJECT_ROOT / "roomcore").rglob("*.py"))
         source_files += sorted((PROJECT_ROOT / "tests").rglob("*.py"))
+        source_files += sorted((PROJECT_ROOT / "firmware").rglob("*.py"))
         self.assertTrue(source_files)
 
         for path in source_files:

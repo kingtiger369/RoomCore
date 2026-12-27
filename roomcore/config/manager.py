@@ -3,7 +3,7 @@
 import datetime
 import json
 from collections.abc import Mapping as MappingABC
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional
 
@@ -16,8 +16,14 @@ DEFAULT_WAKE_VOLUME = 20
 DEFAULT_SLEEP_TIME = datetime.time(20, 15)
 DEFAULT_WAKE_TIME = datetime.time(4, 20)
 DEFAULT_MUSIC_DIRNAME = "music"
-_ALLOWED_ROOT_KEYS = frozenset(("sleep", "wake"))
+DEFAULT_SERIAL_ENABLED = False
+DEFAULT_SERIAL_BAUD_RATE = 115200
+DEFAULT_SERIAL_TIMEOUT = 1.0
+MAX_SERIAL_BAUD_RATE = 4000000
+MAX_SERIAL_TIMEOUT = 60.0
+_ALLOWED_ROOT_KEYS = frozenset(("sleep", "wake", "serial"))
 _ALLOWED_MODE_KEYS = frozenset(("track", "volume", "time", "music_dir"))
+_ALLOWED_SERIAL_KEYS = frozenset(("enabled", "port", "baud_rate", "timeout"))
 
 
 @dataclass(frozen=True)
@@ -31,11 +37,22 @@ class ModeConfig:
 
 
 @dataclass(frozen=True)
+class SerialConfig:
+    """Validated serial device settings; disabled and portless by default."""
+
+    enabled: bool = DEFAULT_SERIAL_ENABLED
+    port: Optional[str] = None
+    baud_rate: int = DEFAULT_SERIAL_BAUD_RATE
+    timeout: float = DEFAULT_SERIAL_TIMEOUT
+
+
+@dataclass(frozen=True)
 class AppConfig:
-    """Top-level configuration for the two supported modes."""
+    """Top-level configuration for Sleep, Wake, and optional serial device."""
 
     sleep: ModeConfig
     wake: ModeConfig
+    serial: SerialConfig = field(default_factory=SerialConfig)
 
 
 def default_music_dir(base_dir: Path, mode: str) -> Path:
@@ -63,6 +80,7 @@ def default_config(base_dir: Optional[Path] = None) -> AppConfig:
             time=DEFAULT_WAKE_TIME,
             music_dir=wake_music,
         ),
+        serial=SerialConfig(),
     )
 
 
@@ -112,7 +130,14 @@ def parse_config(data: Any, base_dir: Path) -> AppConfig:
         if "wake" in data
         else defaults.wake
     )
-    return AppConfig(sleep=sleep_settings, wake=wake_settings)
+    serial_settings = (
+        _parse_serial_section(data["serial"], defaults.serial)
+        if "serial" in data
+        else defaults.serial
+    )
+    return AppConfig(
+        sleep=sleep_settings, wake=wake_settings, serial=serial_settings
+    )
 
 
 def _parse_mode_section(
@@ -207,6 +232,88 @@ def _parse_time(mode: str, raw_value: Any) -> datetime.time:
             "{0} time must be between 00:00 and 23:59.".format(mode.capitalize())
         )
     return datetime.time(hour, minute)
+
+
+def _parse_serial_section(
+    raw_section: Any, defaults: SerialConfig
+) -> SerialConfig:
+    if not isinstance(raw_section, MappingABC):
+        raise ConfigurationError("Serial configuration must be a JSON object.")
+
+    unknown_keys = sorted(set(raw_section.keys()) - _ALLOWED_SERIAL_KEYS)
+    if unknown_keys:
+        raise ConfigurationError(
+            "Unknown serial configuration key(s): {0}.".format(
+                ", ".join(unknown_keys)
+            )
+        )
+
+    enabled = (
+        _parse_serial_enabled(raw_section["enabled"])
+        if "enabled" in raw_section
+        else defaults.enabled
+    )
+    port = (
+        _parse_serial_port(raw_section["port"])
+        if "port" in raw_section
+        else defaults.port
+    )
+    baud_rate = (
+        _parse_serial_baud_rate(raw_section["baud_rate"])
+        if "baud_rate" in raw_section
+        else defaults.baud_rate
+    )
+    timeout = (
+        _parse_serial_timeout(raw_section["timeout"])
+        if "timeout" in raw_section
+        else defaults.timeout
+    )
+    return SerialConfig(
+        enabled=enabled, port=port, baud_rate=baud_rate, timeout=timeout
+    )
+
+
+def _parse_serial_enabled(raw_enabled: Any) -> bool:
+    if not isinstance(raw_enabled, bool):
+        raise ConfigurationError("Serial enabled must be true or false.")
+    return raw_enabled
+
+
+def _parse_serial_port(raw_port: Any) -> Optional[str]:
+    if raw_port is None:
+        return None
+    if not isinstance(raw_port, str):
+        raise ConfigurationError("Serial port must be a string or null.")
+    value = raw_port.strip()
+    return value or None
+
+
+def _parse_serial_baud_rate(raw_baud_rate: Any) -> int:
+    if (
+        isinstance(raw_baud_rate, bool)
+        or not isinstance(raw_baud_rate, int)
+        or not (1 <= raw_baud_rate <= MAX_SERIAL_BAUD_RATE)
+    ):
+        raise ConfigurationError(
+            "Serial baud_rate must be an integer between 1 and {0}.".format(
+                MAX_SERIAL_BAUD_RATE
+            )
+        )
+    return raw_baud_rate
+
+
+def _parse_serial_timeout(raw_timeout: Any) -> float:
+    if (
+        isinstance(raw_timeout, bool)
+        or not isinstance(raw_timeout, (int, float))
+        or not (0 < float(raw_timeout) <= MAX_SERIAL_TIMEOUT)
+    ):
+        raise ConfigurationError(
+            "Serial timeout must be a number greater than 0 and at most {0}.".format(
+                MAX_SERIAL_TIMEOUT
+            )
+        )
+    return float(raw_timeout)
 
 
 def _parse_volume(mode: str, raw_volume: Any) -> int:

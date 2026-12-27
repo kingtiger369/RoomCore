@@ -6,10 +6,13 @@ from pathlib import Path
 import datetime
 
 from roomcore.config.manager import (
+    DEFAULT_SERIAL_BAUD_RATE,
+    DEFAULT_SERIAL_TIMEOUT,
     DEFAULT_SLEEP_TIME,
     DEFAULT_SLEEP_VOLUME,
     DEFAULT_WAKE_TIME,
     DEFAULT_WAKE_VOLUME,
+    SerialConfig,
     default_config,
     load_config,
     parse_config,
@@ -42,6 +45,12 @@ class ConfigurationTests(unittest.TestCase):
         self.assertEqual(config.wake.time, datetime.time(4, 20))
         self.assertEqual(config.sleep.music_dir, (self.root / "music" / "sleep").resolve())
         self.assertEqual(config.wake.music_dir, (self.root / "music" / "wake").resolve())
+        self.assertEqual(config.serial, SerialConfig())
+        self.assertFalse(config.serial.enabled)
+        self.assertIsNone(config.serial.port)
+        self.assertEqual(config.serial.baud_rate, DEFAULT_SERIAL_BAUD_RATE)
+        self.assertEqual(config.serial.baud_rate, 115200)
+        self.assertEqual(config.serial.timeout, DEFAULT_SERIAL_TIMEOUT)
 
     def test_loads_modes_and_resolves_relative_tracks_from_config_directory(self) -> None:
         config_path = self._write_config(
@@ -157,6 +166,67 @@ class ConfigurationTests(unittest.TestCase):
             {"sleep": {"time": None}},
             {"wake": {"music_dir": 5}},
             {"wake": {"music_dir": []}},
+        ]
+        for data in invalid_documents:
+            with self.subTest(data=data):
+                with self.assertRaises(ConfigurationError):
+                    parse_config(data, self.root)
+
+    def test_serial_section_parses_and_preserves_sleep_wake_settings(self) -> None:
+        config = parse_config(
+            {
+                "sleep": {"time": "21:00", "volume": 25},
+                "wake": {"time": "06:00", "volume": 40},
+                "serial": {
+                    "enabled": True,
+                    "port": "  COM7  ",
+                    "baud_rate": 57600,
+                    "timeout": 0.5,
+                },
+            },
+            self.root,
+        )
+
+        self.assertEqual(config.sleep.time, datetime.time(21, 0))
+        self.assertEqual(config.sleep.volume, 25)
+        self.assertEqual(config.wake.time, datetime.time(6, 0))
+        self.assertEqual(config.wake.volume, 40)
+        self.assertEqual(
+            config.serial,
+            SerialConfig(
+                enabled=True, port="COM7", baud_rate=57600, timeout=0.5
+            ),
+        )
+
+    def test_partial_or_blank_serial_section_keeps_defaults(self) -> None:
+        config = parse_config({"serial": {"enabled": True}}, self.root)
+        self.assertTrue(config.serial.enabled)
+        self.assertIsNone(config.serial.port)
+        self.assertEqual(config.serial.baud_rate, 115200)
+        self.assertEqual(config.serial.timeout, 1.0)
+
+        config = parse_config({"serial": {"port": "   "}}, self.root)
+        self.assertIsNone(config.serial.port)
+
+    def test_invalid_serial_settings_are_rejected(self) -> None:
+        invalid_documents = [
+            {"serial": []},
+            {"serial": None},
+            {"serial": {"speed": 115200}},
+            {"serial": {"enabled": "yes"}},
+            {"serial": {"enabled": 1}},
+            {"serial": {"port": 5}},
+            {"serial": {"port": []}},
+            {"serial": {"baud_rate": 0}},
+            {"serial": {"baud_rate": -1}},
+            {"serial": {"baud_rate": "115200"}},
+            {"serial": {"baud_rate": True}},
+            {"serial": {"baud_rate": 4000001}},
+            {"serial": {"timeout": 0}},
+            {"serial": {"timeout": -0.5}},
+            {"serial": {"timeout": "1"}},
+            {"serial": {"timeout": True}},
+            {"serial": {"timeout": 61}},
         ]
         for data in invalid_documents:
             with self.subTest(data=data):

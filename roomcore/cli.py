@@ -81,6 +81,30 @@ def build_parser() -> argparse.ArgumentParser:
         "stop",
         help="Request that any active playback (including a running scheduler) stop.",
     )
+    device_parser = subparsers.add_parser(
+        "device",
+        help="Test or inspect the configured ESP32 serial device.",
+    )
+    device_subparsers = device_parser.add_subparsers(dest="device_command")
+    device_subparsers.required = True
+    test_parser = device_subparsers.add_parser(
+        "test",
+        help="Connect and perform a ping/pong protocol test.",
+    )
+    test_parser.add_argument(
+        "--port",
+        default=None,
+        help="Override configured serial port (for example COM3).",
+    )
+    status_parser = device_subparsers.add_parser(
+        "status",
+        help="Report configured serial settings and connection status.",
+    )
+    status_parser.add_argument(
+        "--port",
+        default=None,
+        help="Override configured serial port (for example COM3).",
+    )
     return parser
 
 
@@ -118,6 +142,8 @@ def main(
             return _run_trigger(app, args.mode, out)
         if args.command == "stop":
             return _run_stop(app, out)
+        if args.command == "device":
+            return _run_device(app, args, out, err)
     except RoomCoreError as exc:
         err.write("error: {0}\n".format(exc))
         return 1
@@ -204,6 +230,62 @@ def _run_stop(app: RoomCoreApp, out: TextIO) -> int:
     return 0
 
 
+def _run_device(
+    app: RoomCoreApp, args: argparse.Namespace, out: TextIO, err: TextIO
+) -> int:
+    device = app.device
+    if args.port is not None:
+        port = args.port.strip() or None
+        device = device.with_port(port, enabled=True if port else None)
+
+    if args.device_command == "status":
+        return _print_device_status(device, out)
+    if args.device_command == "test":
+        try:
+            response = device.ping(1)
+        except RoomCoreError as exc:
+            err.write("error: {0}\n".format(exc))
+            return 1
+        finally:
+            device.close()
+        out.write(
+            "Pong OK: device={0}, id={1}, type={2}\n".format(
+                response.get("device"),
+                response.get("id"),
+                response.get("type"),
+            )
+        )
+        return 0
+    err.write("error: unknown device command\n")
+    return 2
+
+
+def _print_device_status(device, out: TextIO) -> int:
+    out.write("Serial enabled: {0}\n".format("yes" if device.enabled else "no"))
+    out.write("Port: {0}\n".format(device.port or "not configured"))
+    out.write("Baud rate: {0}\n".format(device.baud_rate))
+    out.write("Timeout: {0:g}s\n".format(device.timeout))
+    if not device.enabled:
+        out.write("Connection: disabled\n")
+        return 0
+    if not device.port:
+        out.write("Connection: port not configured\n")
+        return 1
+    try:
+        response = device.ping(1)
+    except RoomCoreError as exc:
+        out.write("Connection: unavailable ({0})\n".format(exc))
+        return 1
+    finally:
+        device.close()
+    out.write(
+        "Connection: connected (device={0}, id={1})\n".format(
+            response.get("device"), response.get("id")
+        )
+    )
+    return 0
+
+
 def _print_status(app: RoomCoreApp, out: TextIO) -> None:
     state = app.state.load()
     active_mode = state.active_mode
@@ -211,6 +293,13 @@ def _print_status(app: RoomCoreApp, out: TextIO) -> None:
     out.write("Platform: {0}\n".format(app.platform.name))
     out.write("Config: {0}\n".format(app.config_path))
     out.write("State: {0}\n".format(app.state.path))
+    out.write(
+        "Serial: enabled={0}, port={1}, baud={2}\n".format(
+            "yes" if app.config.serial.enabled else "no",
+            app.config.serial.port or "not configured",
+            app.config.serial.baud_rate,
+        )
+    )
     out.write("Active mode: {0}\n".format(active_mode or "none"))
     if state.last_triggered:
         out.write(

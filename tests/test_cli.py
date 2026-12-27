@@ -11,6 +11,7 @@ from roomcore.cli import build_parser, main
 from roomcore.control import request_stop, stop_request_path
 from roomcore.modules.wake import WAKE_VOLUME_CAP
 from roomcore.state.store import AppState
+from tests.test_serial_adapter import FakeFactory, FakeSerial, pong_line
 
 
 class FakeCliAudio(AudioInterface):
@@ -84,6 +85,7 @@ class CliTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(err, "")
         self.assertIn("Platform:", out)
+        self.assertIn("Serial: enabled=no, port=not configured, baud=115200", out)
         self.assertIn("Active mode: none", out)
         self.assertIn("sleep: track=not configured", out)
         self.assertIn("wake: track=not configured", out)
@@ -143,11 +145,12 @@ class CliTests(unittest.TestCase):
         self.assertEqual(out, "")
         self.assertIn("error: Sleep music folder has no supported", err)
 
-    def _make_app(self, audio: AudioInterface):
+    def _make_app(self, audio: AudioInterface, serial_factory=None):
         app = create_app(
             config_path=self.config_path,
             state_path=self.state_path,
             audio=audio,
+            serial_factory=serial_factory,
         )
         return app
 
@@ -158,10 +161,159 @@ class CliTests(unittest.TestCase):
             code = main(list(args), stdout=out, stderr=err)
         return code, out.getvalue(), err.getvalue()
 
-    def test_help_lists_phase_two_commands(self) -> None:
-        help_text = build_parser().format_help()
-        for command in ("status", "plan", "start", "trigger", "stop"):
+    def test_help_lists_phase_two_and_device_commands(self) -> None:
+        parser = build_parser()
+        help_text = parser.format_help()
+        for command in ("status", "plan", "start", "trigger", "stop", "device"):
             self.assertIn(command, help_text)
+        test_args = parser.parse_args(["device", "test", "--port", "COM9"])
+        self.assertEqual(test_args.device_command, "test")
+        self.assertEqual(test_args.port, "COM9")
+        status_args = parser.parse_args(["device", "status"])
+        self.assertEqual(status_args.device_command, "status")
+        self.assertIsNone(status_args.port)
+
+    def test_device_status_reports_disabled_default_without_opening_port(self) -> None:
+        self._write_config({})
+        factory = FakeFactory()
+        app = self._make_app(FakeCliAudio(), serial_factory=factory)
+
+        code, out, err = self._run_with_app(app, "device", "status")
+
+        self.assertEqual(code, 0)
+        self.assertEqual(err, "")
+        self.assertIn("Serial enabled: no", out)
+        self.assertIn("Port: not configured", out)
+        self.assertIn("Baud rate: 115200", out)
+        self.assertIn("Timeout: 1s", out)
+        self.assertIn("Connection: disabled", out)
+        self.assertEqual(factory.calls, [])
+        self.assertFalse(self.state_path.exists())
+
+    def test_device_test_reports_disabled_configuration_cleanly(self) -> None:
+        self._write_config({})
+        factory = FakeFactory()
+        app = self._make_app(FakeCliAudio(), serial_factory=factory)
+
+        code, out, err = self._run_with_app(app, "device", "test")
+
+        self.assertEqual(code, 1)
+        self.assertEqual(out, "")
+        self.assertIn("Serial device is disabled", err)
+        self.assertEqual(factory.calls, [])
+
+    def test_device_test_uses_configured_port_and_ping_protocol(self) -> None:
+        self._write_config(
+            {
+                "serial": {
+                    "enabled": True,
+                    "port": "COM4",
+                    "baud_rate": 57600,
+                    "timeout": 0.25,
+                }
+            }
+        )
+        serial_obj = FakeSerial([pong_line(1)])
+        factory = FakeFactory([serial_obj])
+        app = self._make_app(FakeCliAudio(), serial_factory=factory)
+
+        code, out, err = self._run_with_app(app, "device", "test")
+
+        self.assertEqual(code, 0)
+        self.assertEqual(err, "")
+        self.assertIn("Pong OK: device=ESP32, id=1, type=pong", out)
+        self.assertEqual(
+            factory.calls,
+            [
+                {
+                    "port": "COM4",
+                    "baudrate": 57600,
+                    "timeout": 0.25,
+                    "write_timeout": 0.25,
+                }
+            ],
+        )
+        self.assertEqual(serial_obj.written, [b'{"type":"ping","id":1}\n'])
+        self.assertTrue(serial_obj.closed)
+        self.assertFalse(self.state_path.exists())
+
+    def test_device_test_port_argument_overrides_config_and_enables_port(self) -> None:
+        self._write_config(
+            {"serial": {"enabled": False, "port": None, "baud_rate": 57600}}
+        )
+        factory = FakeFactory([FakeSerial([pong_line(1)])])
+        app = self._make_app(FakeCliAudio(), serial_factory=factory)
+
+        code, out, err = self._run_with_app(
+            app, "device", "test", "--port", " COM9 "
+        )
+
+        self.assertEqual(code, 0)
+        self.assertEqual(err, "")
+        self.assertIn("Pong OK: device=ESP32, id=1", out)
+        self.assertEqual(factory.calls[0]["port"], "COM9")
+        self.assertEqual(factory.calls[0]["baudrate"], 57600)
+        self.assertEqual(factory.calls[0]["timeout"], 1.0)
+
+    def test_device_status_reports_connected_and_unavailable(self) -> None:
+        self._write_config({"serial": {"enabled": True, "port": "COM4"}})
+        serial_obj = FakeSerial([pong_line(1)])
+        app = self._make_app(FakeCliAudio(), serial_factory=FakeFactory([serial_obj]))
+
+        code, out, err = self._run_with_app(app, "device", "status")
+
+        self.assertEqual(code, 0)
+        self.assertEqual(err, "")
+        self.assertIn("Serial enabled: yes", out)
+        self.assertIn("Port: COM4", out)
+        self.assertIn("Connection: connected (device=ESP32, id=1)", out)
+        self.assertTrue(serial_obj.closed)
+
+        app = self._make_app(FakeCliAudio(), serial_factory=FakeFactory(fail=True))
+        code, out, err = self._run_with_app(app, "device", "status")
+        self.assertEqual(code, 1)
+        self.assertEqual(err, "")
+        self.assertIn("Connection: unavailable", out)
+        self.assertIn("COM4", out)
+
+    def test_device_test_reports_timeout_and_malformed_response(self) -> None:
+        self._write_config(
+            {"serial": {"enabled": True, "port": "COM4", "timeout": 0.05}}
+        )
+        timeout_serial = FakeSerial([])
+        app = self._make_app(
+            FakeCliAudio(), serial_factory=FakeFactory([timeout_serial])
+        )
+
+        code, out, err = self._run_with_app(app, "device", "test")
+        self.assertEqual(code, 1)
+        self.assertEqual(out, "")
+        self.assertIn("Timed out", err)
+        self.assertTrue(timeout_serial.closed)
+
+        malformed_serial = FakeSerial([b"not-json\n"])
+        app = self._make_app(
+            FakeCliAudio(), serial_factory=FakeFactory([malformed_serial])
+        )
+        code, out, err = self._run_with_app(app, "device", "test")
+        self.assertEqual(code, 1)
+        self.assertEqual(out, "")
+        self.assertIn("Malformed JSON", err)
+        self.assertTrue(malformed_serial.closed)
+
+    def test_device_test_reports_wrong_request_id_cleanly(self) -> None:
+        self._write_config({"serial": {"enabled": True, "port": "COM4"}})
+        serial_obj = FakeSerial([pong_line(99)])
+        app = self._make_app(
+            FakeCliAudio(), serial_factory=FakeFactory([serial_obj])
+        )
+
+        code, out, err = self._run_with_app(app, "device", "test")
+
+        self.assertEqual(code, 1)
+        self.assertEqual(out, "")
+        self.assertIn("did not match request id", err)
+        self.assertTrue(serial_obj.closed)
 
     def test_status_reports_schedule_times_and_music_dirs(self) -> None:
         config = self._make_config_file(

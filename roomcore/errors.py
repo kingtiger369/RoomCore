@@ -33,5 +33,21 @@ class AudioPlaybackError(AudioError):
     """Raised when the audio backend cannot play a track."""
 
 
+class DeviceError(RoomCoreError):
+    """Base class for serial device communication failures."""
+
+
+class DeviceUnavailableError(DeviceError):
+    """Raised when a serial device is disabled, missing, or disconnected."""
+
+
+class DeviceTimeoutError(DeviceError):
+    """Raised when a serial device does not respond within its timeout."""
+
+
+class DeviceProtocolError(DeviceError):
+    """Raised when a serial message or response is malformed or mismatched."""
+
+
 class StateError(RoomCoreError):
     """Raised when persisted state cannot be read or written."""

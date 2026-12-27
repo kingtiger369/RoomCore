@@ -8,5 +8,11 @@
     "time": "04:20",
     "volume": 20,
     "music_dir": "music/wake"
+  },
+  "serial": {
+    "enabled": false,
+    "port": null,
+    "baud_rate": 115200,
+    "timeout": 1.0
   }
 }
