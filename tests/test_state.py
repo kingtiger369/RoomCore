@@ -35,6 +35,56 @@ class StateStoreTests(unittest.TestCase):
             payload, {"version": STATE_VERSION, "active_mode": "wake"}
         )
 
+    def test_last_triggered_round_trips_and_is_optional_for_legacy_files(self) -> None:
+        store = StateStore(self.root / "state.json")
+        state = AppState(
+            active_mode="wake",
+            last_triggered={"sleep": "2026-01-01", "wake": "2026-01-02"},
+        )
+
+        store.save(state)
+
+        self.assertEqual(store.load(), state)
+        payload = json.loads(store.path.read_text(encoding="utf-8"))
+        self.assertEqual(
+            payload["last_triggered"],
+            {"sleep": "2026-01-01", "wake": "2026-01-02"},
+        )
+
+        store.path.write_text(
+            json.dumps({"version": STATE_VERSION, "active_mode": "sleep"}),
+            encoding="utf-8",
+        )
+        self.assertEqual(
+            store.load(), AppState(active_mode="sleep", last_triggered={})
+        )
+
+    def test_invalid_last_triggered_values_are_rejected(self) -> None:
+        store = StateStore(self.root / "state.json")
+        for raw in (
+            [],
+            "x",
+            {"sleep": 20260101},
+            {"sleep": "2026-1-1"},
+            {"sleep": "not-a-date"},
+            {"": "2026-01-01"},
+        ):
+            with self.subTest(raw=raw):
+                with self.assertRaises(StateError):
+                    store.save(AppState(last_triggered=raw))
+                store.path.write_text(
+                    json.dumps(
+                        {
+                            "version": STATE_VERSION,
+                            "active_mode": None,
+                            "last_triggered": raw,
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                with self.assertRaises(StateError):
+                    store.load()
+
     def test_invalid_state_files_raise_state_error(self) -> None:
         store = StateStore(self.root / "state.json")
         invalid_contents = [

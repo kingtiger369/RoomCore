@@ -9,6 +9,8 @@ from roomcore.core.engine import (
     MODE_ACTIVATED,
     MODE_ACTIVATION_FAILED,
     MODE_ACTIVATION_REQUESTED,
+    PLAYBACK_COMPLETED,
+    PLAYBACK_STOPPED,
     CoreEngine,
 )
 from roomcore.errors import AudioUnavailableError, StateError, UnknownModeError
@@ -27,6 +29,8 @@ class RecordingAudio(AudioInterface):
         self.calls: List[Tuple[Path, int]] = []
         self.fail = fail
         self.on_play = on_play
+        self.stop_calls = 0
+        self.playing = False
 
     def play(self, track: Path, volume: int) -> None:
         self.calls.append((track, volume))
@@ -34,6 +38,14 @@ class RecordingAudio(AudioInterface):
             self.on_play()
         if self.fail:
             raise AudioUnavailableError("simulated audio failure")
+        self.playing = True
+
+    def stop(self) -> None:
+        self.stop_calls += 1
+        self.playing = False
+
+    def is_playing(self) -> bool:
+        return self.playing
 
 
 class FailingStateStore(StateStore):
@@ -172,6 +184,87 @@ class EngineTests(unittest.TestCase):
             [MODE_ACTIVATION_REQUESTED, MODE_ACTIVATION_FAILED],
         )
         self.assertEqual(events[-1].payload["error"], "simulated state failure")
+
+    def test_activation_preserves_last_triggered_state(self) -> None:
+        state = StateStore(self.root / "state" / "state.json")
+        state.save(AppState(last_triggered={"sleep": "2026-01-01"}))
+        engine, audio, state, events = self._make_engine(state=state)
+
+        engine.activate("wake")
+
+        loaded = state.load()
+        self.assertEqual(loaded.active_mode, "wake")
+        self.assertEqual(loaded.last_triggered, {"sleep": "2026-01-01"})
+        self.assertIs(audio.playing, True)
+
+    def test_is_playing_delegates_to_audio(self) -> None:
+        engine, audio, state, events = self._make_engine()
+        self.assertFalse(engine.is_playing())
+        engine.activate("sleep")
+        self.assertTrue(engine.is_playing())
+        audio.playing = False
+        self.assertFalse(engine.is_playing())
+
+    def test_stop_stops_audio_clears_active_mode_and_publishes(self) -> None:
+        events_all = []
+        audio = RecordingAudio()
+        state = StateStore(self.root / "state" / "state.json")
+        bus = EventBus()
+        bus.subscribe(PLAYBACK_STOPPED, events_all.append)
+        engine = CoreEngine(
+            modules={
+                "sleep": SleepModule(ModeConfig(track=self.sleep_track, volume=30)),
+                "wake": WakeModule(ModeConfig(track=self.wake_track, volume=100)),
+            },
+            audio=audio,
+            state=state,
+            events=bus,
+        )
+        state.save(
+            AppState(
+                active_mode="sleep",
+                last_triggered={"sleep": "2026-01-01"},
+            )
+        )
+
+        engine.stop()
+
+        self.assertEqual(audio.stop_calls, 1)
+        self.assertEqual(
+            state.load(),
+            AppState(active_mode=None, last_triggered={"sleep": "2026-01-01"}),
+        )
+        self.assertEqual(len(events_all), 1)
+        self.assertEqual(events_all[0].payload["mode"], "sleep")
+        engine.stop()
+        self.assertEqual(len(events_all), 2)
+
+    def test_complete_playback_clears_active_mode_once(self) -> None:
+        events_all = []
+        audio = RecordingAudio()
+        state = StateStore(self.root / "state" / "state.json")
+        bus = EventBus()
+        bus.subscribe(PLAYBACK_COMPLETED, events_all.append)
+        engine = CoreEngine(
+            modules={
+                "sleep": SleepModule(ModeConfig(track=self.sleep_track, volume=30)),
+                "wake": WakeModule(ModeConfig(track=self.wake_track, volume=100)),
+            },
+            audio=audio,
+            state=state,
+            events=bus,
+        )
+
+        engine.complete_playback()
+        self.assertEqual(events_all, [])
+
+        engine.activate("sleep")
+        engine.complete_playback()
+        self.assertIsNone(state.load().active_mode)
+        self.assertEqual(len(events_all), 1)
+        self.assertEqual(events_all[0].payload["mode"], "sleep")
+        engine.complete_playback()
+        self.assertEqual(len(events_all), 1)
 
     def test_unknown_mode_is_rejected_without_side_effects(self) -> None:
         engine, audio, state, events = self._make_engine()

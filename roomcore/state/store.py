@@ -1,9 +1,10 @@
 """JSON-backed, atomically written persistence for small runtime state."""
 
+import datetime
 import json
 import os
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, Optional
 
@@ -17,6 +18,7 @@ class AppState:
     """State that survives a process restart."""
 
     active_mode: Optional[str] = None
+    last_triggered: Dict[str, str] = field(default_factory=dict)
 
 
 class StateStore:
@@ -69,7 +71,10 @@ class StateStore:
             raise StateError(
                 "State file {0} has an invalid active_mode.".format(self._path)
             )
-        return AppState(active_mode=active_mode)
+
+        raw_last_triggered = data.get("last_triggered", {})
+        last_triggered = self._validate_last_triggered(raw_last_triggered)
+        return AppState(active_mode=active_mode, last_triggered=last_triggered)
 
     def save(self, state: AppState) -> None:
         active_mode = state.active_mode
@@ -77,11 +82,14 @@ class StateStore:
             not isinstance(active_mode, str) or not active_mode.strip()
         ):
             raise StateError("active_mode must be a non-empty string or None.")
+        last_triggered = self._validate_last_triggered(state.last_triggered)
 
         payload: Dict[str, Any] = {
             "version": STATE_VERSION,
             "active_mode": active_mode,
         }
+        if last_triggered:
+            payload["last_triggered"] = dict(sorted(last_triggered.items()))
         parent = self._path.parent
         temp_path: Optional[Path] = None
         try:
@@ -107,3 +115,24 @@ class StateStore:
                     temp_path.unlink()
                 except OSError:
                     pass
+
+    @staticmethod
+    def _validate_last_triggered(raw: Any) -> Dict[str, str]:
+        if not isinstance(raw, dict):
+            raise StateError("last_triggered must be a JSON object.")
+        result: Dict[str, str] = {}
+        for mode, date_text in raw.items():
+            if not isinstance(mode, str) or not mode.strip():
+                raise StateError("last_triggered keys must be non-empty strings.")
+            if not isinstance(date_text, str):
+                raise StateError(
+                    "last_triggered values must be YYYY-MM-DD date strings."
+                )
+            try:
+                datetime.date.fromisoformat(date_text)
+            except ValueError:
+                raise StateError(
+                    "last_triggered values must be YYYY-MM-DD date strings."
+                ) from None
+            result[mode] = date_text
+        return result

@@ -1,10 +1,12 @@
 {
   "sleep": {
-    "track": "audio/sleep.mp3",
-    "volume": 30
+    "time": "20:15",
+    "volume": 30,
+    "music_dir": "music/sleep"
   },
   "wake": {
-    "track": "audio/wake.mp3",
-    "volume": 25
+    "time": "04:20",
+    "volume": 20,
+    "music_dir": "music/wake"
   }
 }

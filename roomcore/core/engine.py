@@ -12,6 +12,8 @@ from roomcore.state.store import AppState, StateStore
 MODE_ACTIVATION_REQUESTED = "mode.activation.requested"
 MODE_ACTIVATED = "mode.activated"
 MODE_ACTIVATION_FAILED = "mode.activation.failed"
+PLAYBACK_COMPLETED = "playback.completed"
+PLAYBACK_STOPPED = "playback.stopped"
 
 
 class CoreEngine:
@@ -52,7 +54,13 @@ class CoreEngine:
             raise
 
         try:
-            self._state.save(AppState(active_mode=plan.mode))
+            current = self._state.load()
+            self._state.save(
+                AppState(
+                    active_mode=plan.mode,
+                    last_triggered=dict(current.last_triggered),
+                )
+            )
         except Exception as exc:
             self._publish_failure(plan, exc)
             raise
@@ -68,6 +76,38 @@ class CoreEngine:
             )
         )
         return plan
+
+    def stop(self) -> None:
+        """Stop any active playback and record that nothing is active."""
+        self._audio.stop()
+        current = self._state.load()
+        active_mode = current.active_mode
+        if active_mode is not None:
+            self._state.save(
+                AppState(
+                    active_mode=None,
+                    last_triggered=dict(current.last_triggered),
+                )
+            )
+        self._events.publish(Event(PLAYBACK_STOPPED, {"mode": active_mode}))
+
+    def is_playing(self) -> bool:
+        """Return True while the audio backend reports active playback."""
+        return self._audio.is_playing()
+
+    def complete_playback(self) -> None:
+        """Clear the active mode once a one-shot playback has finished."""
+        current = self._state.load()
+        active_mode = current.active_mode
+        if active_mode is None:
+            return
+        self._state.save(
+            AppState(
+                active_mode=None,
+                last_triggered=dict(current.last_triggered),
+            )
+        )
+        self._events.publish(Event(PLAYBACK_COMPLETED, {"mode": active_mode}))
 
     def _module_for(self, mode: str) -> ModeModule:
         try:

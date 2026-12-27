@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Optional
 
 from roomcore.audio.base import AudioInterface
-from roomcore.audio.unavailable import UnavailableAudioInterface
+from roomcore.audio.factory import create_audio_backend
 from roomcore.config.manager import (
     DEFAULT_CONFIG_FILENAME,
     AppConfig,
@@ -58,7 +58,7 @@ def create_app(
             "sleep": SleepModule(config.sleep),
             "wake": WakeModule(config.wake),
         },
-        audio=audio if audio is not None else UnavailableAudioInterface(),
+        audio=audio if audio is not None else create_audio_backend(),
         state=store,
         events=events,
     )

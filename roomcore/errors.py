@@ -21,8 +21,16 @@ class ModeNotConfiguredError(ModeError):
     """Raised when a mode cannot run because its settings are incomplete."""
 
 
-class AudioUnavailableError(RoomCoreError):
+class AudioError(RoomCoreError):
+    """Base class for audio playback failures."""
+
+
+class AudioUnavailableError(AudioError):
     """Raised when no usable audio backend is available."""
+
+
+class AudioPlaybackError(AudioError):
+    """Raised when the audio backend cannot play a track."""
 
 
 class StateError(RoomCoreError):

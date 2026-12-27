@@ -16,11 +16,17 @@
 *.ogg
 *.aac
 *.wma
+# Keep the music folders themselves (and their .gitkeep files) tracked.
+/music/sleep/*
+!/music/sleep/.gitkeep
+/music/wake/*
+!/music/wake/.gitkeep
 
 # Runtime state and logs
 # Root-only so the roomcore/state Python package stays tracked.
 /state/
 /state.json
+*.stop
 *.log
 
 # Python bytecode and caches

@@ -3,8 +3,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import datetime
+
 from roomcore.config.manager import (
+    DEFAULT_SLEEP_TIME,
     DEFAULT_SLEEP_VOLUME,
+    DEFAULT_WAKE_TIME,
     DEFAULT_WAKE_VOLUME,
     default_config,
     load_config,
@@ -27,11 +31,17 @@ class ConfigurationTests(unittest.TestCase):
     def test_missing_file_returns_defaults(self) -> None:
         config = load_config(self.root / "missing.json")
 
-        self.assertEqual(config, default_config())
+        self.assertEqual(config, default_config(self.root))
         self.assertIsNone(config.sleep.track)
         self.assertIsNone(config.wake.track)
         self.assertEqual(config.sleep.volume, DEFAULT_SLEEP_VOLUME)
         self.assertEqual(config.wake.volume, DEFAULT_WAKE_VOLUME)
+        self.assertEqual(config.sleep.time, DEFAULT_SLEEP_TIME)
+        self.assertEqual(config.wake.time, DEFAULT_WAKE_TIME)
+        self.assertEqual(config.sleep.time, datetime.time(20, 15))
+        self.assertEqual(config.wake.time, datetime.time(4, 20))
+        self.assertEqual(config.sleep.music_dir, (self.root / "music" / "sleep").resolve())
+        self.assertEqual(config.wake.music_dir, (self.root / "music" / "wake").resolve())
 
     def test_loads_modes_and_resolves_relative_tracks_from_config_directory(self) -> None:
         config_path = self._write_config(
@@ -72,7 +82,7 @@ class ConfigurationTests(unittest.TestCase):
 
         self.assertEqual(config.wake.volume, 10)
         self.assertIsNone(config.wake.track)
-        self.assertEqual(config.sleep, default_config().sleep)
+        self.assertEqual(config.sleep, default_config(self.root).sleep)
 
     def test_invalid_volumes_are_rejected(self) -> None:
         for value in (-1, 101, "30", 30.5, True, None):
@@ -91,6 +101,62 @@ class ConfigurationTests(unittest.TestCase):
             {"sleep": {"speed": 1}},
             {"wake": {"track": 5}},
             {"wake": {"volume": [25]}},
+        ]
+        for data in invalid_documents:
+            with self.subTest(data=data):
+                with self.assertRaises(ConfigurationError):
+                    parse_config(data, self.root)
+
+    def test_backward_compatible_legacy_track_config_still_loads(self) -> None:
+        config = parse_config(
+            {
+                "sleep": {"track": "audio/sleep.mp3", "volume": 30},
+                "wake": {"track": "audio/wake.mp3", "volume": 25},
+            },
+            self.root,
+        )
+
+        self.assertEqual(
+            config.sleep.track, (self.root / "audio" / "sleep.mp3").resolve()
+        )
+        self.assertEqual(config.sleep.time, DEFAULT_SLEEP_TIME)
+        self.assertEqual(config.wake.time, DEFAULT_WAKE_TIME)
+        self.assertEqual(config.sleep.music_dir, (self.root / "music" / "sleep").resolve())
+
+    def test_custom_times_and_music_dirs_are_resolved(self) -> None:
+        absolute_music = self.root / "elsewhere" / "wake-music"
+        config = parse_config(
+            {
+                "sleep": {"time": "23:59", "music_dir": "my-sleep"},
+                "wake": {"time": "00:01", "music_dir": str(absolute_music)},
+            },
+            self.root,
+        )
+
+        self.assertEqual(config.sleep.time, datetime.time(23, 59))
+        self.assertEqual(config.wake.time, datetime.time(0, 1))
+        self.assertEqual(
+            config.sleep.music_dir, (self.root / "my-sleep").resolve()
+        )
+        self.assertEqual(config.wake.music_dir, absolute_music.resolve())
+
+    def test_null_or_blank_music_dir_disables_folder_scanning(self) -> None:
+        for value in (None, "", "   "):
+            with self.subTest(value=value):
+                config = parse_config({"sleep": {"music_dir": value}}, self.root)
+                self.assertIsNone(config.sleep.music_dir)
+
+    def test_invalid_times_and_music_dirs_are_rejected(self) -> None:
+        invalid_documents = [
+            {"sleep": {"time": "24:00"}},
+            {"sleep": {"time": "12:60"}},
+            {"sleep": {"time": "4:20"}},
+            {"sleep": {"time": "20:15:00"}},
+            {"sleep": {"time": "ab:cd"}},
+            {"sleep": {"time": 2015}},
+            {"sleep": {"time": None}},
+            {"wake": {"music_dir": 5}},
+            {"wake": {"music_dir": []}},
         ]
         for data in invalid_documents:
             with self.subTest(data=data):

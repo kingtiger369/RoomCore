@@ -13,5 +13,16 @@ class AudioInterface(ABC):
 
         Concrete implementations must stop/replace any active track so the
         core engine does not need to know which audio backend is in use.
+        Playback is one-shot: it must never loop or repeat.
         """
+        raise NotImplementedError
+
+    @abstractmethod
+    def stop(self) -> None:
+        """Stop any current playback and release its resources. Idempotent."""
+        raise NotImplementedError
+
+    @abstractmethod
+    def is_playing(self) -> bool:
+        """Return True while audio is still playing and clean up on finish."""
         raise NotImplementedError
