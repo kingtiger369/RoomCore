@@ -23,7 +23,7 @@ Implemented now:
 - Midnight-crossing daily schedules, duplicate-trigger prevention, persisted last-triggered dates, and no replay of events missed while RoomCore was not running or while the process stalled beyond a short grace period.
 - Safe handling of empty folders and playback errors without crashing the scheduler.
 - ESP32 MicroPython firmware at `firmware/esp32/main.py` using USB serial at 115200 baud, newline-delimited JSON, `ping` → `pong` with matching request id and `device: "ESP32"`, and safe handling of malformed lines.
-- A modular serial adapter with lazy **pySerial 3.5** loading, configurable COM port/baud/timeouts, request-id validation, safe ignoring of boot/malformed/non-matching serial lines, timeout/disconnect handling, cleanup, and safe reconnection on later requests.
+- A modular serial adapter with lazy **pySerial 3.5** loading, configurable COM port/baud/timeouts, ESP32 auto-reset startup delay, request-id validation, safe ignoring of boot/malformed/non-matching serial lines, timeout/disconnect handling, cleanup, and safe reconnection on later requests.
 - CLI `device test` and `device status` commands with `--port` override.
 - Standard-library `unittest` tests (serial tests use mocked transport; no real ESP32 hardware is required or claimed) and a Python 3.8 grammar compatibility guard.
 
@@ -261,7 +261,8 @@ Add or edit the `serial` section in `config.local.json` on the machine that talk
     "enabled": true,
     "port": "COM3",
     "baud_rate": 115200,
-    "timeout": 1.0
+    "timeout": 1.0,
+    "startup_delay": 2.0
   }
 }
 ```
@@ -320,7 +321,8 @@ RoomCore validates the response type (`pong`), matching integer request id, and 
 ### Serial behavior and safety limits
 
 - Baud rate defaults to **115200**.
-- The adapter uses configurable read/write timeouts (`serial.timeout`, default **1.0s**) and an overall response deadline, so a missing or disconnected device cannot block RoomCore indefinitely.
+- After opening/reopening the port, the adapter waits `serial.startup_delay` (default **2.0s**) before the first request so the ESP32 can boot after USB auto-reset; this wait happens once per connection. Boot logs, empty lines, malformed/non-JSON lines, and non-matching responses are then ignored until a valid matching pong arrives or the response deadline expires.
+- The adapter uses configurable read/write timeouts (`serial.timeout`, default **1.0s**) and an overall response deadline, so a missing or disconnected device cannot block RoomCore indefinitely. Total bounded time per connection attempt is at most `startup_delay + timeout` (default about **3s**).
 - On open failure, write/read error, or timeout, the adapter closes the port and reports a `DeviceError`; a later request attempts a fresh connection and clears stale input. Non-JSON boot/malformed lines and responses that do not match the expected pong/id are skipped until a valid response arrives or the timeout expires.
 - Device commands are separate from the scheduler and audio backend, and they do not modify playback state or active audio.
 - pySerial is imported lazily; without it, core RoomCore features still run and device commands report that pySerial is not installed.
@@ -421,7 +423,8 @@ Copy `config.example.json` to `config.local.json` and edit the copy:
     "enabled": false,
     "port": null,
     "baud_rate": 115200,
-    "timeout": 1.0
+    "timeout": 1.0,
+    "startup_delay": 2.0
   }
 }
 ```
@@ -444,6 +447,7 @@ Rules for `serial` (optional, backward compatible):
 - `port` is a string such as `"COM3"` or `null`/blank. Default `null` (no fixed COM port assumed). Leading/trailing whitespace is stripped. `--port` on `device test`/`device status` overrides it for that command.
 - `baud_rate` must be an integer from `1` to `4000000`. Default `115200` (the firmware's fixed baud rate).
 - `timeout` must be a number greater than `0` and at most `60` seconds. Default `1.0`; used as both serial read/write timeout and response deadline.
+- `startup_delay` must be a number from `0` to `60` seconds. Default `2.0`; after opening/reopening the port, RoomCore waits this long for ESP32 auto-reset and MicroPython startup before sending the first request, then ignores boot/malformed lines while waiting up to `timeout` for the matching response. Set `0` to disable the startup wait (for example, if auto-reset is disabled).
 - Unknown serial keys and wrong types are rejected. Configuration files are read as UTF-8; a UTF-8 byte-order mark is accepted.
 - `config.local.json`, personal audio files, and music folder contents (except `.gitkeep`) are ignored by Git. Do not commit private settings, credentials, or personal audio files.
 
@@ -516,7 +520,7 @@ Coverage includes:
 - Windows MCI backend command construction, volume mapping, ID3v2 tag stripping, temporary-copy cleanup, MP3/WAV handling, playback replacement, completion, stop, and error handling using a fake MCI interface.
 - Optional real Windows audio playback/completion/stop with a generated WAV (and manual verification with a tagged MP3 on the development laptop).
 - Newline-delimited JSON protocol encoding/decoding, malformed/non-object/invalid-UTF-8 rejection, ping request building, pong validation, response type/id/device checks, and request-id validation.
-- Serial adapter behavior with mocked serial communication: disabled/portless config, baud/port/timeout forwarding, ping/pong writes, multi-request IDs, ignored boot noise, malformed/non-matching lines before a valid pong, timeout, disconnected factory, read/write disconnect, reset failure, cleanup, reconnection, `--port` override behavior, lazy pySerial loading, missing pySerial error, and nonexistent COM-port error.
+- Serial adapter behavior with mocked serial communication: disabled/portless config, baud/port/timeout forwarding, ESP32 startup delay once per connection, ping/pong writes, multi-request IDs, ignored boot/empty/malformed/non-matching lines before a valid pong, timeout, disconnected factory, read/write disconnect, reset failure, cleanup, reconnection, `--port` override behavior, lazy pySerial loading, missing pySerial error, and nonexistent COM-port error.
 - ESP32 firmware ping/pong handling, request-id preservation, malformed/unknown line handling, and non-dict message handling via importing the firmware functions without running its infinite loop.
 - Event subscription, delivery order, and unsubscription.
 - Atomic state round-trips, legacy state loading, `last_triggered` validation, and malformed state rejection.

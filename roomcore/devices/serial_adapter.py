@@ -76,6 +76,10 @@ class SerialDevice:
         return self._config.timeout
 
     @property
+    def startup_delay(self) -> float:
+        return self._config.startup_delay
+
+    @property
     def is_connected(self) -> bool:
         if self._serial is None:
             return False
@@ -131,6 +135,11 @@ class SerialDevice:
 
         self._serial = serial_obj
         try:
+            # Opening an ESP32 serial port can auto-reset the board. Give the
+            # bootloader and MicroPython firmware time to become ready before
+            # the first request is sent, then discard any startup output.
+            if self._config.startup_delay > 0:
+                time.sleep(self._config.startup_delay)
             reset = getattr(serial_obj, "reset_input_buffer", None)
             if callable(reset):
                 reset()

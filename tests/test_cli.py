@@ -210,6 +210,7 @@ class CliTests(unittest.TestCase):
                     "port": "COM4",
                     "baud_rate": 57600,
                     "timeout": 0.25,
+                    "startup_delay": 0.0,
                 }
             }
         )
@@ -239,7 +240,14 @@ class CliTests(unittest.TestCase):
 
     def test_device_test_port_argument_overrides_config_and_enables_port(self) -> None:
         self._write_config(
-            {"serial": {"enabled": False, "port": None, "baud_rate": 57600}}
+            {
+                "serial": {
+                    "enabled": False,
+                    "port": None,
+                    "baud_rate": 57600,
+                    "startup_delay": 0.0,
+                }
+            }
         )
         factory = FakeFactory([FakeSerial([pong_line(1)])])
         app = self._make_app(FakeCliAudio(), serial_factory=factory)
@@ -256,7 +264,15 @@ class CliTests(unittest.TestCase):
         self.assertEqual(factory.calls[0]["timeout"], 1.0)
 
     def test_device_status_reports_connected_and_unavailable(self) -> None:
-        self._write_config({"serial": {"enabled": True, "port": "COM4"}})
+        self._write_config(
+            {
+                "serial": {
+                    "enabled": True,
+                    "port": "COM4",
+                    "startup_delay": 0.0,
+                }
+            }
+        )
         serial_obj = FakeSerial([pong_line(1)])
         app = self._make_app(FakeCliAudio(), serial_factory=FakeFactory([serial_obj]))
 
@@ -277,11 +293,21 @@ class CliTests(unittest.TestCase):
         self.assertIn("COM4", out)
 
     def test_device_test_ignores_boot_noise_and_malformed_lines(self) -> None:
-        self._write_config({"serial": {"enabled": True, "port": "COM4"}})
+        self._write_config(
+            {
+                "serial": {
+                    "enabled": True,
+                    "port": "COM4",
+                    "startup_delay": 2.0,
+                }
+            }
+        )
         serial_obj = FakeSerial(
             [
+                b"\r\n",
                 b"ets Jun  8 2016 00:22:57\r\n",
                 b"rst:0x1 (POWERON_RESET),boot:0x13\r\n",
+                b"MicroPython v1.23 on 2024-01-01; ESP32 module\r\n",
                 b"not-json\n",
                 b'{"type":"pong","id":99,"device":"ESP32"}\n',
                 pong_line(1),
@@ -291,8 +317,12 @@ class CliTests(unittest.TestCase):
             FakeCliAudio(), serial_factory=FakeFactory([serial_obj])
         )
 
-        code, out, err = self._run_with_app(app, "device", "test")
+        with patch(
+            "roomcore.devices.serial_adapter.time.sleep"
+        ) as sleep_mock:
+            code, out, err = self._run_with_app(app, "device", "test")
 
+        sleep_mock.assert_called_once_with(2.0)
         self.assertEqual(code, 0)
         self.assertEqual(err, "")
         self.assertIn("Pong OK: device=ESP32, id=1, type=pong", out)
@@ -300,7 +330,14 @@ class CliTests(unittest.TestCase):
 
     def test_device_test_reports_timeout_and_malformed_response(self) -> None:
         self._write_config(
-            {"serial": {"enabled": True, "port": "COM4", "timeout": 0.05}}
+            {
+                "serial": {
+                    "enabled": True,
+                    "port": "COM4",
+                    "timeout": 0.05,
+                    "startup_delay": 0.0,
+                }
+            }
         )
         timeout_serial = FakeSerial([])
         app = self._make_app(
@@ -327,7 +364,14 @@ class CliTests(unittest.TestCase):
 
     def test_device_test_times_out_when_only_wrong_request_id_arrives(self) -> None:
         self._write_config(
-            {"serial": {"enabled": True, "port": "COM4", "timeout": 0.05}}
+            {
+                "serial": {
+                    "enabled": True,
+                    "port": "COM4",
+                    "timeout": 0.05,
+                    "startup_delay": 0.0,
+                }
+            }
         )
         serial_obj = FakeSerial([pong_line(99)])
         app = self._make_app(

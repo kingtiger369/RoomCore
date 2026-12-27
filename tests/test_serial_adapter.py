@@ -97,7 +97,11 @@ class SerialAdapterTests(unittest.TestCase):
         factory = FakeFactory([serial_obj])
         device = SerialDevice(
             SerialConfig(
-                enabled=True, port="COM7", baud_rate=57600, timeout=0.75
+                enabled=True,
+                port="COM7",
+                baud_rate=57600,
+                timeout=0.75,
+                startup_delay=0.0,
             ),
             serial_factory=factory,
         )
@@ -124,16 +128,76 @@ class SerialAdapterTests(unittest.TestCase):
         self.assertTrue(serial_obj.closed)
         self.assertFalse(device.is_connected)
 
-    def test_default_baud_rate_is_115200(self) -> None:
+    def test_default_baud_rate_is_115200_and_startup_delay_is_two_seconds(self) -> None:
         self.assertEqual(SerialConfig().baud_rate, 115200)
         self.assertFalse(SerialConfig().enabled)
         self.assertIsNone(SerialConfig().port)
+        self.assertEqual(SerialConfig().startup_delay, 2.0)
+
+    def test_connect_waits_startup_delay_before_first_request(self) -> None:
+        events = []
+
+        class OrderingSerial(FakeSerial):
+            def write(self, data):
+                events.append(("write", data))
+                return super().write(data)
+
+        serial_obj = OrderingSerial([pong_line(1)])
+        factory = FakeFactory([serial_obj])
+        device = SerialDevice(
+            SerialConfig(
+                enabled=True,
+                port="COM3",
+                baud_rate=115200,
+                timeout=1.0,
+                startup_delay=2.0,
+            ),
+            serial_factory=factory,
+        )
+
+        with patch(
+            "roomcore.devices.serial_adapter.time.sleep",
+            side_effect=lambda seconds: events.append(("sleep", seconds)),
+        ) as sleep_mock:
+            response = device.ping(1)
+
+        self.assertEqual(response, {"type": "pong", "id": 1, "device": "ESP32"})
+        sleep_mock.assert_called_once_with(2.0)
+        self.assertEqual(
+            events,
+            [
+                ("sleep", 2.0),
+                ("write", b'{"type":"ping","id":1}\n'),
+            ],
+        )
+
+    def test_startup_delay_is_applied_once_per_connection(self) -> None:
+        serial_obj = FakeSerial([pong_line(1), pong_line(2)])
+        factory = FakeFactory([serial_obj])
+        device = SerialDevice(
+            SerialConfig(
+                enabled=True, port="COM3", startup_delay=2.0
+            ),
+            serial_factory=factory,
+        )
+
+        with patch(
+            "roomcore.devices.serial_adapter.time.sleep"
+        ) as sleep_mock:
+            first = device.ping(1)
+            second = device.ping(2)
+
+        self.assertEqual(first["id"], 1)
+        self.assertEqual(second["id"], 2)
+        sleep_mock.assert_called_once_with(2.0)
+        self.assertEqual(len(factory.calls), 1)
 
     def test_ping_sends_json_and_validates_pong(self) -> None:
         serial_obj = FakeSerial([pong_line(1), pong_line(2)])
         factory = FakeFactory([serial_obj])
         device = SerialDevice(
-            SerialConfig(enabled=True, port="COM3"), serial_factory=factory
+            SerialConfig(enabled=True, port="COM3", startup_delay=0.0),
+            serial_factory=factory,
         )
 
         first = device.ping(1)
@@ -155,7 +219,7 @@ class SerialAdapterTests(unittest.TestCase):
             [b'{"type":"pong","id":9,"device":"ESP32"}\n']
         )
         device = SerialDevice(
-            SerialConfig(enabled=True, port="COM3"),
+            SerialConfig(enabled=True, port="COM3", startup_delay=0.0),
             serial_factory=FakeFactory([serial_obj]),
         )
 
@@ -173,7 +237,8 @@ class SerialAdapterTests(unittest.TestCase):
         )
         factory = FakeFactory([serial_obj])
         device = SerialDevice(
-            SerialConfig(enabled=True, port="COM3"), serial_factory=factory
+            SerialConfig(enabled=True, port="COM3", startup_delay=0.0),
+            serial_factory=factory,
         )
 
         self.assertEqual(device.ping(1)["id"], 1)
@@ -191,7 +256,8 @@ class SerialAdapterTests(unittest.TestCase):
         )
         factory = FakeFactory([serial_obj])
         device = SerialDevice(
-            SerialConfig(enabled=True, port="COM3"), serial_factory=factory
+            SerialConfig(enabled=True, port="COM3", startup_delay=0.0),
+            serial_factory=factory,
         )
 
         self.assertEqual(device.ping(1)["device"], "ESP32")
@@ -201,6 +267,8 @@ class SerialAdapterTests(unittest.TestCase):
     def test_boot_noise_before_pong_is_ignored(self) -> None:
         serial_obj = FakeSerial(
             [
+                b"\r\n",
+                b"   \r\n",
                 b"ets Jun  8 2016 00:22:57\r\n",
                 b"rst:0x1 (POWERON_RESET),boot:0x13 (SPI_FAST_FLASH_BOOT)\r\n",
                 b"MicroPython v1.23 on 2024-01-01; ESP32 module\r\n",
@@ -208,12 +276,21 @@ class SerialAdapterTests(unittest.TestCase):
             ]
         )
         device = SerialDevice(
-            SerialConfig(enabled=True, port="COM3", baud_rate=115200),
+            SerialConfig(
+                enabled=True,
+                port="COM3",
+                baud_rate=115200,
+                startup_delay=2.0,
+            ),
             serial_factory=FakeFactory([serial_obj]),
         )
 
-        response = device.ping(1)
+        with patch(
+            "roomcore.devices.serial_adapter.time.sleep"
+        ) as sleep_mock:
+            response = device.ping(1)
 
+        sleep_mock.assert_called_once_with(2.0)
         self.assertEqual(response, {"type": "pong", "id": 1, "device": "ESP32"})
         self.assertEqual(serial_obj.written, [b'{"type":"ping","id":1}\n'])
 
@@ -224,7 +301,9 @@ class SerialAdapterTests(unittest.TestCase):
         second = FakeSerial([pong_line(1)])
         factory = FakeFactory([first, second])
         device = SerialDevice(
-            SerialConfig(enabled=True, port="COM3", timeout=0.05),
+            SerialConfig(
+                enabled=True, port="COM3", timeout=0.05, startup_delay=0.0
+            ),
             serial_factory=factory,
         )
 
@@ -244,7 +323,9 @@ class SerialAdapterTests(unittest.TestCase):
         second = FakeSerial([pong_line(1)])
         factory = FakeFactory([first, second])
         device = SerialDevice(
-            SerialConfig(enabled=True, port="COM3", timeout=0.05),
+            SerialConfig(
+                enabled=True, port="COM3", timeout=0.05, startup_delay=0.0
+            ),
             serial_factory=factory,
         )
 
@@ -280,7 +361,9 @@ class SerialAdapterTests(unittest.TestCase):
                 second = FakeSerial([pong_line(1)])
                 factory = FakeFactory([first, second])
                 device = SerialDevice(
-                    SerialConfig(enabled=True, port="COM3"),
+                    SerialConfig(
+                        enabled=True, port="COM3", startup_delay=0.0
+                    ),
                     serial_factory=factory,
                 )
 
@@ -295,7 +378,7 @@ class SerialAdapterTests(unittest.TestCase):
         serial_obj = FakeSerial()
         serial_obj.fail_reset = True
         device = SerialDevice(
-            SerialConfig(enabled=True, port="COM3"),
+            SerialConfig(enabled=True, port="COM3", startup_delay=0.0),
             serial_factory=FakeFactory([serial_obj]),
         )
 
@@ -307,7 +390,8 @@ class SerialAdapterTests(unittest.TestCase):
     def test_invalid_outgoing_message_does_not_open_port(self) -> None:
         factory = FakeFactory()
         device = SerialDevice(
-            SerialConfig(enabled=True, port="COM3"), serial_factory=factory
+            SerialConfig(enabled=True, port="COM3", startup_delay=0.0),
+            serial_factory=factory,
         )
 
         with self.assertRaises(DeviceProtocolError):
@@ -320,7 +404,8 @@ class SerialAdapterTests(unittest.TestCase):
         serial_obj = FakeSerial([pong_line(1)])
         factory = FakeFactory([serial_obj])
         device = SerialDevice(
-            SerialConfig(enabled=False, port=None), serial_factory=factory
+            SerialConfig(enabled=False, port=None, startup_delay=0.0),
+            serial_factory=factory,
         )
 
         override = device.with_port("COM9", enabled=True)
@@ -343,7 +428,12 @@ class SerialAdapterTests(unittest.TestCase):
         fake_module = types.SimpleNamespace(Serial=FakePyserialSerial)
         with patch.dict(sys.modules, {"serial": fake_module}):
             device = SerialDevice(
-                SerialConfig(enabled=True, port="COM5", baud_rate=115200)
+                SerialConfig(
+                    enabled=True,
+                    port="COM5",
+                    baud_rate=115200,
+                    startup_delay=0.0,
+                )
             )
             self.assertEqual(device.ping(1)["device"], "ESP32")
 

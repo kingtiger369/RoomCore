@@ -13,6 +13,7 @@
     "enabled": false,
     "port": null,
     "baud_rate": 115200,
-    "timeout": 1.0
+    "timeout": 1.0,
+    "startup_delay": 2.0
   }
 }

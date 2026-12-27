@@ -19,11 +19,15 @@ DEFAULT_MUSIC_DIRNAME = "music"
 DEFAULT_SERIAL_ENABLED = False
 DEFAULT_SERIAL_BAUD_RATE = 115200
 DEFAULT_SERIAL_TIMEOUT = 1.0
+DEFAULT_SERIAL_STARTUP_DELAY = 2.0
 MAX_SERIAL_BAUD_RATE = 4000000
 MAX_SERIAL_TIMEOUT = 60.0
+MAX_SERIAL_STARTUP_DELAY = 60.0
 _ALLOWED_ROOT_KEYS = frozenset(("sleep", "wake", "serial"))
 _ALLOWED_MODE_KEYS = frozenset(("track", "volume", "time", "music_dir"))
-_ALLOWED_SERIAL_KEYS = frozenset(("enabled", "port", "baud_rate", "timeout"))
+_ALLOWED_SERIAL_KEYS = frozenset(
+    ("enabled", "port", "baud_rate", "timeout", "startup_delay")
+)
 
 
 @dataclass(frozen=True)
@@ -44,6 +48,7 @@ class SerialConfig:
     port: Optional[str] = None
     baud_rate: int = DEFAULT_SERIAL_BAUD_RATE
     timeout: float = DEFAULT_SERIAL_TIMEOUT
+    startup_delay: float = DEFAULT_SERIAL_STARTUP_DELAY
 
 
 @dataclass(frozen=True)
@@ -268,8 +273,17 @@ def _parse_serial_section(
         if "timeout" in raw_section
         else defaults.timeout
     )
+    startup_delay = (
+        _parse_serial_startup_delay(raw_section["startup_delay"])
+        if "startup_delay" in raw_section
+        else defaults.startup_delay
+    )
     return SerialConfig(
-        enabled=enabled, port=port, baud_rate=baud_rate, timeout=timeout
+        enabled=enabled,
+        port=port,
+        baud_rate=baud_rate,
+        timeout=timeout,
+        startup_delay=startup_delay,
     )
 
 
@@ -314,6 +328,20 @@ def _parse_serial_timeout(raw_timeout: Any) -> float:
             )
         )
     return float(raw_timeout)
+
+
+def _parse_serial_startup_delay(raw_delay: Any) -> float:
+    if (
+        isinstance(raw_delay, bool)
+        or not isinstance(raw_delay, (int, float))
+        or not (0 <= float(raw_delay) <= MAX_SERIAL_STARTUP_DELAY)
+    ):
+        raise ConfigurationError(
+            "Serial startup_delay must be a number from 0 to {0}.".format(
+                MAX_SERIAL_STARTUP_DELAY
+            )
+        )
+    return float(raw_delay)
 
 
 def _parse_volume(mode: str, raw_volume: Any) -> int:

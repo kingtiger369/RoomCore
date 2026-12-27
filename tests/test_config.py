@@ -7,6 +7,7 @@ import datetime
 
 from roomcore.config.manager import (
     DEFAULT_SERIAL_BAUD_RATE,
+    DEFAULT_SERIAL_STARTUP_DELAY,
     DEFAULT_SERIAL_TIMEOUT,
     DEFAULT_SLEEP_TIME,
     DEFAULT_SLEEP_VOLUME,
@@ -51,6 +52,10 @@ class ConfigurationTests(unittest.TestCase):
         self.assertEqual(config.serial.baud_rate, DEFAULT_SERIAL_BAUD_RATE)
         self.assertEqual(config.serial.baud_rate, 115200)
         self.assertEqual(config.serial.timeout, DEFAULT_SERIAL_TIMEOUT)
+        self.assertEqual(
+            config.serial.startup_delay, DEFAULT_SERIAL_STARTUP_DELAY
+        )
+        self.assertEqual(config.serial.startup_delay, 2.0)
 
     def test_loads_modes_and_resolves_relative_tracks_from_config_directory(self) -> None:
         config_path = self._write_config(
@@ -182,6 +187,7 @@ class ConfigurationTests(unittest.TestCase):
                     "port": "  COM7  ",
                     "baud_rate": 57600,
                     "timeout": 0.5,
+                    "startup_delay": 0.75,
                 },
             },
             self.root,
@@ -194,7 +200,11 @@ class ConfigurationTests(unittest.TestCase):
         self.assertEqual(
             config.serial,
             SerialConfig(
-                enabled=True, port="COM7", baud_rate=57600, timeout=0.5
+                enabled=True,
+                port="COM7",
+                baud_rate=57600,
+                timeout=0.5,
+                startup_delay=0.75,
             ),
         )
 
@@ -204,9 +214,13 @@ class ConfigurationTests(unittest.TestCase):
         self.assertIsNone(config.serial.port)
         self.assertEqual(config.serial.baud_rate, 115200)
         self.assertEqual(config.serial.timeout, 1.0)
+        self.assertEqual(config.serial.startup_delay, 2.0)
 
         config = parse_config({"serial": {"port": "   "}}, self.root)
         self.assertIsNone(config.serial.port)
+
+        config = parse_config({"serial": {"startup_delay": 0}}, self.root)
+        self.assertEqual(config.serial.startup_delay, 0.0)
 
     def test_invalid_serial_settings_are_rejected(self) -> None:
         invalid_documents = [
@@ -227,6 +241,10 @@ class ConfigurationTests(unittest.TestCase):
             {"serial": {"timeout": "1"}},
             {"serial": {"timeout": True}},
             {"serial": {"timeout": 61}},
+            {"serial": {"startup_delay": -0.5}},
+            {"serial": {"startup_delay": "2"}},
+            {"serial": {"startup_delay": True}},
+            {"serial": {"startup_delay": 61}},
         ]
         for data in invalid_documents:
             with self.subTest(data=data):
